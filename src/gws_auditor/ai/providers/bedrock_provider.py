@@ -104,7 +104,24 @@ class BedrockProvider(LLMProvider):
                     ],
                 })
 
-        return system_blocks, api_msgs
+        return system_blocks, self._merge_consecutive(api_msgs)
+
+    @staticmethod
+    def _merge_consecutive(api_msgs: list[dict]) -> list[dict]:
+        """Merge consecutive messages of the same role into one.
+
+        Converse requires every toolUse of an assistant turn to be answered by
+        toolResult blocks in the *next* message, so the results of parallel tool
+        calls (one ``tool`` Message each) must share a single user message; it also
+        rejects two user turns in a row (tool results followed by a user question).
+        """
+        merged: list[dict] = []
+        for msg in api_msgs:
+            if merged and merged[-1]["role"] == msg["role"]:
+                merged[-1] = {"role": msg["role"], "content": merged[-1]["content"] + msg["content"]}
+            else:
+                merged.append(msg)
+        return merged
 
     # ------------------------------------------------------------------
     # LLMProvider interface
