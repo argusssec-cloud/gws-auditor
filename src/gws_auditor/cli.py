@@ -270,6 +270,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
              "(skips SA creation, avoids OAuth flow)",
     )
     setup_parser.add_argument(
+        "--with-backup",
+        action="store_true",
+        help="Also authorize the scopes and People API that ArgusSec Console backups need",
+    )
+    setup_parser.add_argument(
+        "--with-restore",
+        action="store_true",
+        help="Also authorize restore (write) scopes; implies --with-backup",
+    )
+    setup_parser.add_argument(
         "--non-interactive",
         action="store_true",
         help="Skip interactive prompts (requires --project and --subject)",

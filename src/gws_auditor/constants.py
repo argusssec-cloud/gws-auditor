@@ -78,7 +78,66 @@ REQUIRED_GCP_APIS = [
     # service account itself; needs roles/accesscontextmanager.policyReader on the organisation).
     "accesscontextmanager.googleapis.com",
     "cloudresourcemanager.googleapis.com",
+    # Needed by `gws-auditor setup` itself to create the service account and its key.
+    "iam.googleapis.com",
 ]
+
+# ArgusSec Console backup and restore (Argus Cloud) need delegation beyond the audit's
+# SCOPES + SERVICE_ACCOUNT_SCOPES. Domain-wide delegation matches scopes exactly, so e.g.
+# `calendar` does not cover a request for `calendar.readonly`. The console's backup services
+# request these (console/api/app/services/backup/*.py; a console test keeps them in sync).
+BACKUP_READ_SCOPES = [
+    "https://www.googleapis.com/auth/gmail.readonly",
+    "https://www.googleapis.com/auth/drive.readonly",
+    "https://www.googleapis.com/auth/calendar.readonly",
+    "https://www.googleapis.com/auth/contacts.readonly",
+    "https://www.googleapis.com/auth/admin.directory.user.readonly",
+    "https://www.googleapis.com/auth/admin.directory.group.readonly",
+    "https://www.googleapis.com/auth/admin.directory.orgunit.readonly",
+    "https://www.googleapis.com/auth/admin.directory.domain.readonly",
+    "https://www.googleapis.com/auth/admin.directory.userschema.readonly",
+    "https://www.googleapis.com/auth/apps.groups.settings",
+    "https://www.googleapis.com/auth/chrome.management.policy.readonly",
+    "https://www.googleapis.com/auth/admin.reports.audit.readonly",
+]
+# Restore writes back into Workspace: full mail, Drive, Calendar, Contacts and directory access.
+BACKUP_RESTORE_SCOPES = [
+    "https://mail.google.com/",
+    "https://www.googleapis.com/auth/drive",
+    "https://www.googleapis.com/auth/calendar",
+    "https://www.googleapis.com/auth/contacts",
+    "https://www.googleapis.com/auth/admin.directory.user",
+    "https://www.googleapis.com/auth/admin.directory.group",
+    "https://www.googleapis.com/auth/admin.directory.orgunit",
+    "https://www.googleapis.com/auth/admin.directory.userschema",
+]
+# Contacts backup reads through the People API.
+BACKUP_GCP_APIS = ["people.googleapis.com"]
+
+# Scopes that let the service account change data or settings (everything else is read-only).
+WRITE_SCOPES = frozenset({
+    "https://www.googleapis.com/auth/calendar",
+    "https://www.googleapis.com/auth/apps.groups.settings",
+    "https://www.googleapis.com/auth/apps.licensing",
+    "https://www.googleapis.com/auth/apps.alerts",
+    "https://www.googleapis.com/auth/admin.directory.user.security",
+    "https://www.googleapis.com/auth/gmail.settings.basic",
+    *BACKUP_RESTORE_SCOPES,
+})
+
+
+def dwd_scopes(backup: bool = False, restore: bool = False) -> list[str]:
+    """The full domain-wide delegation list for the audit, optionally with backup/restore.
+
+    Always the complete list: the Admin console replaces a client's scopes when it is
+    authorized again, so a partial list would remove scopes that were working.
+    """
+    scopes = list(SCOPES) + list(SERVICE_ACCOUNT_SCOPES)
+    if backup or restore:
+        scopes += BACKUP_READ_SCOPES
+    if restore:
+        scopes += BACKUP_RESTORE_SCOPES
+    return list(dict.fromkeys(scopes))
 
 # Cloud Identity Policy API quota: 30 read requests per minute per project.
 # We target ~24 req/min (0.4 QPS) to leave headroom for transient bursts and

@@ -26,10 +26,10 @@ from rich.prompt import Confirm, Prompt
 from rich.table import Table
 
 from .constants import (
+    BACKUP_GCP_APIS,
     REQUIRED_GCP_APIS,
-    SCOPES,
-    SERVICE_ACCOUNT_SCOPES,
-    CUSTOMER_DISCOVERY_SCOPE,
+    WRITE_SCOPES,
+    dwd_scopes,
 )
 
 logger = logging.getLogger(__name__)
@@ -50,7 +50,9 @@ class SetupWizard:
     def __init__(self, project_id: str = "", subject: str = "",
                  credentials_dir: str = "credentials",
                  non_interactive: bool = False,
-                 existing_sa_key: str = ""):
+                 existing_sa_key: str = "",
+                 with_backup: bool = False,
+                 with_restore: bool = False):
         self.project_id = project_id
         self.subject = subject
         self.credentials_dir = credentials_dir
@@ -61,6 +63,37 @@ class SetupWizard:
         self._sa_key_path = ""
         self._client_id = ""
         self._using_existing_sa = False
+        # ArgusSec Console backup (read) and restore (write) need extra scopes and the People API.
+        self.with_restore = with_restore
+        self.with_backup = with_backup or with_restore
+        self._scopes = dwd_scopes(backup=self.with_backup, restore=self.with_restore)
+        self._apis = REQUIRED_GCP_APIS + (BACKUP_GCP_APIS if self.with_backup else [])
+
+    def _dwd_url(self) -> str:
+        """Pre-filled delegation link. overwriteClientId replaces the client's scopes, so the
+        link always carries the full list, never just the scopes that failed."""
+        return (
+            "https://admin.google.com/ac/owl/domainwidedelegation"
+            f"?clientScopeToAdd={','.join(self._scopes)}"
+            f"&clientIdToAdd={self._client_id}"
+            "&overwriteClientId=true"
+        )
+
+    @staticmethod
+    def _wait_operation(get_op, name: str, what: str, timeout: float = 180.0) -> None:
+        """Poll a long-running operation (project creation, API enablement) until done."""
+        import time
+
+        deadline = time.monotonic() + timeout
+        while True:
+            op = get_op(name=name).execute()
+            if op.get("done"):
+                if op.get("error"):
+                    raise SetupError(f"{what} failed: {op['error'].get('message', op['error'])}")
+                return
+            if time.monotonic() > deadline:
+                raise SetupError(f"{what} did not finish within {int(timeout)} s; re-run setup to continue")
+            time.sleep(3)
 
     def run(self) -> int:
         """Execute all setup steps. Returns 0 on success."""
@@ -340,13 +373,18 @@ class SetupWizard:
                 "cloudresourcemanager", "v1",
                 http=authed_http, cache_discovery=False,
             )
-            service.projects().create(
+            op = service.projects().create(
                 body={
                     "projectId": self.project_id,
                     "name": "GWS Security Audit",
                 }
             ).execute()
+            # Creation is asynchronous; enabling APIs on a project that does not exist yet fails.
+            if op.get("name") and not op.get("done"):
+                self._wait_operation(service.operations().get, op["name"], "Project creation")
             console.print(f"  [green]Project created: {self.project_id}[/green]")
+        except SetupError:
+            raise
         except Exception as exc:
             raise SetupError(f"Failed to create project: {exc}")
 
@@ -356,7 +394,7 @@ class SetupWizard:
 
     def _step_enable_apis(self):
         console.print("\n[bold]Step 3/7: Enable APIs[/bold]")
-        console.print(f"  Checking {len(REQUIRED_GCP_APIS)} required APIs...")
+        console.print(f"  Checking {len(self._apis)} required APIs...")
 
         try:
             from googleapiclient.discovery import build
@@ -375,10 +413,14 @@ class SetupWizard:
             # First try batch enable
             parent = f"projects/{self.project_id}"
             try:
-                service.services().batchEnable(
+                op = service.services().batchEnable(
                     parent=parent,
-                    body={"serviceIds": REQUIRED_GCP_APIS},
+                    body={"serviceIds": self._apis},
                 ).execute()
+                # batchEnable returns an operation; the APIs are not usable until it is done.
+                if op.get("name") and not op.get("done"):
+                    console.print("  Waiting for Google to enable the APIs...")
+                    self._wait_operation(service.operations().get, op["name"], "Enabling APIs")
                 console.print("  [green]All APIs enabled[/green]")
                 console.print(
                     "\n  [bold yellow]Important:[/bold yellow] The Google Chat API "
@@ -394,6 +436,8 @@ class SetupWizard:
                 if not self.non_interactive:
                     Prompt.ask("\n  Press Enter to continue")
                 return
+            except SetupError:
+                raise
             except Exception as enable_err:
                 logger.debug("Batch enable failed: %s", enable_err)
 
@@ -423,7 +467,7 @@ class SetupWizard:
             except Exception:
                 pass
 
-            missing = [api for api in REQUIRED_GCP_APIS if api not in enabled]
+            missing = [api for api in self._apis if api not in enabled]
             if not missing:
                 console.print("  [green]All required APIs are already enabled[/green]")
             else:
@@ -547,6 +591,15 @@ class SetupWizard:
         except SetupError:
             raise
         except Exception as exc:
+            if "disableServiceAccountKeyCreation" in str(exc):
+                raise SetupError(
+                    "Your organization policy blocks service account key creation "
+                    "(constraints/iam.disableServiceAccountKeyCreation, on by default for newer "
+                    "Google Cloud organizations). Either ask a Cloud admin to allow keys for project "
+                    f"{self.project_id}, or use keyless authentication (GCE attached service account "
+                    "or Workload Identity Federation; see the Keyless-Authentication wiki page) and "
+                    "run setup again with --existing-sa-key only if you obtain a key."
+                )
             raise SetupError(f"Failed to create service account: {exc}")
 
     # ------------------------------------------------------------------
@@ -556,24 +609,35 @@ class SetupWizard:
     def _step_domain_wide_delegation(self):
         console.print("\n[bold]Step 5/7: Domain-Wide Delegation[/bold]")
 
-        all_scopes = SCOPES + SERVICE_ACCOUNT_SCOPES
+        all_scopes = self._scopes
         scope_string = ",".join(all_scopes)
+        n_write = sum(1 for sc in all_scopes if sc in WRITE_SCOPES)
 
         # Pre-filled DWD URL (same technique as GAM) — admin just clicks Authorize
-        dwd_url = (
-            "https://admin.google.com/ac/owl/domainwidedelegation"
-            f"?clientScopeToAdd={scope_string}"
-            f"&clientIdToAdd={self._client_id}"
-            "&overwriteClientId=true"
-        )
+        dwd_url = self._dwd_url()
+        extra = ""
+        if self.with_backup:
+            extra = (
+                "\n\n[bold]Backups also need:[/bold] Admin console > Apps > Google Workspace > "
+                "Drive and Docs > Features and Applications > [bold]Allow users to access Google "
+                "Drive with the Drive SDK API[/bold] = on (Drive backup is refused otherwise; "
+                "check ADD-57 will then report it)."
+            )
+        if self.with_restore:
+            extra += (
+                "\n[bold yellow]Restore scopes give the service account write access to mail, "
+                "Drive, Calendar, Contacts and the directory.[/bold yellow]"
+            )
 
         panel_text = (
             "[bold yellow]MANUAL STEP REQUIRED[/bold yellow]\n\n"
             "Open this link — it pre-fills the Client ID and all scopes:\n\n"
             f"  [bold cyan][link={dwd_url}]Click here to authorize[/link][/bold cyan]\n\n"
-            "Then click [bold]\"AUTHORIZE\"[/bold] in the Admin Console.\n\n"
+            "Then click [bold]\"AUTHORIZE\"[/bold] in the Admin Console. The link replaces this "
+            "client's scope list, so it always carries every scope needed.\n\n"
             f"[dim]Client ID: {self._client_id}[/dim]\n"
-            f"[dim]Scopes: {len(all_scopes)} read-only scopes[/dim]"
+            f"[dim]Scopes: {len(all_scopes)} ({n_write} of them can change settings or data)[/dim]"
+            f"{extra}"
         )
 
         console.print(Panel(panel_text, border_style="yellow",
@@ -698,7 +762,7 @@ options:
 
             # --- Per-scope DWD verification ---
             console.print("  Verifying domain-wide delegation scopes...")
-            all_scopes = SCOPES + SERVICE_ACCOUNT_SCOPES
+            all_scopes = self._scopes
             scope_results = self._verify_dwd_scopes(
                 self._sa_key_path, self.subject, all_scopes,
             )
@@ -723,16 +787,13 @@ options:
             console.print(scope_table)
 
             if scope_fail:
-                # Re-generate pre-filled URL with only failing scopes
-                fix_url = (
-                    "https://admin.google.com/ac/owl/domainwidedelegation"
-                    f"?clientScopeToAdd={','.join(failed_scopes)}"
-                    f"&clientIdToAdd={self._client_id}"
-                    "&overwriteClientId=true"
-                )
+                # The link overwrites the client's scopes, so it must carry the full list:
+                # a link with only the failing scopes would remove every scope that works.
+                fix_url = self._dwd_url()
                 console.print(
-                    f"\n  [yellow]{scope_fail} scope(s) not authorized. "
-                    f"Open this link to add the missing scopes:[/yellow]"
+                    f"\n  [yellow]{scope_fail} scope(s) not authorized: "
+                    f"{', '.join(sc.rsplit('/', 1)[-1] for sc in failed_scopes)}. "
+                    f"Open this link to authorize the full list again:[/yellow]"
                 )
                 console.print(f"  [cyan]{fix_url}[/cyan]")
             else:

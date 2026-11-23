@@ -212,6 +212,8 @@ def _main(argv: list[str] | None = None) -> int:
             credentials_dir=getattr(args, "credentials_dir", "credentials"),
             non_interactive=getattr(args, "non_interactive", False),
             existing_sa_key=getattr(args, "existing_sa_key", ""),
+            with_backup=getattr(args, "with_backup", False),
+            with_restore=getattr(args, "with_restore", False),
         )
         return wizard.run()
 

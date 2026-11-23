@@ -29,7 +29,9 @@ TOOL_DEFINITIONS: list[dict] = [
             "name": "get_audit_summary",
             "description": (
                 "Get a high-level summary of the current audit report including "
-                "total checks, pass/fail counts, pass rate, and status breakdown."
+                "total checks, pass/fail counts, pass rate, status breakdown, and "
+                "scored failures per severity (critical_failed is the dashboard's "
+                "critical findings count)."
             ),
             "parameters": {
                 "type": "object",
@@ -43,8 +45,9 @@ TOOL_DEFINITIONS: list[dict] = [
         "function": {
             "name": "search_findings",
             "description": (
-                "Search and filter audit findings by status, source, section, "
-                "level, or check_id. Returns a list of matching results."
+                "Search and filter audit findings by status, severity, source, section, "
+                "level, or check_id. Returns a list of matching results. For 'critical' "
+                "or 'high' findings filter by severity (not level) with status FAIL."
             ),
             "parameters": {
                 "type": "object",
@@ -70,10 +73,21 @@ TOOL_DEFINITIONS: list[dict] = [
                         "items": {"type": "string"},
                         "description": "Filter by one or more sections (e.g. Gmail, Drive).",
                     },
+                    "severity": {
+                        "type": "array",
+                        "items": {"type": "string", "enum": ["CRITICAL", "HIGH", "MEDIUM", "LOW"]},
+                        "description": "Filter by one or more severities.",
+                    },
+                    "scored": {
+                        "type": "boolean",
+                        "description": "true = only checks that count toward the posture score "
+                                       "(the dashboard's counts); false = only inventory/informational checks.",
+                    },
                     "level": {
                         "type": "string",
                         "enum": ["L1", "L2"],
-                        "description": "Filter by level.",
+                        "description": "Filter by benchmark level (L1 baseline, L2 defence-in-depth); "
+                                       "this is not severity.",
                     },
                     "check_id": {
                         "type": "string",
@@ -155,8 +169,8 @@ TOOL_DEFINITIONS: list[dict] = [
             "name": "get_remediation_plan",
             "description": (
                 "Get a prioritised remediation plan. Returns failing checks "
-                "ordered by severity (L1 FAIL first, then L2 FAIL, then WARN) "
-                "with remediation steps."
+                "ordered by status (FAIL, then WARN), then severity (CRITICAL first), "
+                "then level, with remediation steps."
             ),
             "parameters": {
                 "type": "object",
@@ -169,6 +183,11 @@ TOOL_DEFINITIONS: list[dict] = [
                         "type": "string",
                         "enum": ["L1", "L2"],
                         "description": "Optional: limit to a specific level.",
+                    },
+                    "severity": {
+                        "type": "string",
+                        "enum": ["CRITICAL", "HIGH", "MEDIUM", "LOW"],
+                        "description": "Optional: limit to a specific severity.",
                     },
                     "limit": {
                         "type": "integer",
@@ -371,6 +390,13 @@ def _get_audit_summary(report_data: dict) -> dict:
         s = r.get("status", "UNKNOWN")
         status_counts[s] = status_counts.get(s, 0) + 1
 
+    # Scored failures per severity (unscored inventory checks are not findings to fix).
+    failed_by_severity: dict[str, int] = {}
+    for r in results:
+        if r.get("status") == "FAIL" and r.get("scored", True) is not False:
+            sev = str(r.get("severity") or "MEDIUM").upper()
+            failed_by_severity[sev] = failed_by_severity.get(sev, 0) + 1
+
     # Compute posture score from results for current report
     from ..scoring import compute_posture_score_from_report
     posture = compute_posture_score_from_report(report_data)
@@ -392,6 +418,8 @@ def _get_audit_summary(report_data: dict) -> dict:
         "posture_grade": posture["grade"],
         "posture_tier_breakdown": posture["tier_breakdown"],
         "status_breakdown": status_counts,
+        "failed_by_severity": failed_by_severity,
+        "critical_failed": summary.get("critical_failed", failed_by_severity.get("CRITICAL", 0)),
     }
 
 
@@ -410,6 +438,17 @@ def _search_findings(report_data: dict, **kwargs: Any) -> list[dict]:
     sections = kwargs.get("section")
     if sections:
         filtered = [r for r in filtered if r.get("section") in sections]
+
+    severities = kwargs.get("severity")
+    if severities:
+        if isinstance(severities, str):
+            severities = [severities]
+        wanted = {str(x).upper() for x in severities}
+        filtered = [r for r in filtered if str(r.get("severity") or "MEDIUM").upper() in wanted]
+
+    scored = kwargs.get("scored")
+    if scored is not None:
+        filtered = [r for r in filtered if (r.get("scored", True) is not False) == bool(scored)]
 
     level = kwargs.get("level")
     if level:
@@ -492,6 +531,7 @@ def _get_remediation_plan(
     section: str | None = None,
     level: str | None = None,
     limit: int = 20,
+    severity: str | None = None,
 ) -> list[dict]:
     results = report_data.get("results", [])
 
@@ -500,14 +540,17 @@ def _get_remediation_plan(
         if r.get("status") in ("FAIL", "PARTIAL", "WARN")
         and (section is None or r.get("section") == section)
         and (level is None or r.get("level") == level)
+        and (severity is None or str(r.get("severity") or "MEDIUM").upper() == severity.upper())
     ]
 
-    # Sort: FAIL before WARN, L1 before L2
+    # Sort: FAIL before WARN, then CRITICAL before HIGH..., then L1 before L2
     priority = {"FAIL": 0, "PARTIAL": 1, "WARN": 2}
+    severity_priority = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3}
     level_priority = {"L1": 0, "L2": 1}
     actionable.sort(
         key=lambda r: (
             priority.get(r.get("status", ""), 2),
+            severity_priority.get(str(r.get("severity") or "MEDIUM").upper(), 2),
             level_priority.get(r.get("level", ""), 2),
         )
     )
@@ -519,6 +562,7 @@ def _get_remediation_plan(
             "check_id": r.get("check_id", ""),
             "title": r.get("title", ""),
             "status": r.get("status", ""),
+            "severity": r.get("severity", ""),
             "level": r.get("level", ""),
             "section": r.get("section", ""),
             "details": r.get("details", ""),
@@ -833,6 +877,7 @@ def execute_tool(
             section=arguments.get("section"),
             level=arguments.get("level"),
             limit=_safe_int(arguments.get("limit"), 20),
+            severity=arguments.get("severity"),
         )
 
     elif name == "compare_reports":

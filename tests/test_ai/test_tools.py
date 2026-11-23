@@ -484,3 +484,32 @@ class TestUnknownTool:
     def test_unknown_tool(self, sample_report):
         result = json.loads(execute_tool("nonexistent_tool", {}, sample_report))
         assert "error" in result
+
+
+class TestSeverityAwareness:
+    """Asked for critical findings, the analyst must filter by severity, not by L1 level (2026-11-22)."""
+
+    DATA = {"results": [
+        {"check_id": "A", "status": "FAIL", "severity": "CRITICAL", "level": "L2", "scored": True},
+        {"check_id": "B", "status": "FAIL", "severity": "LOW", "level": "L1", "scored": True},
+        {"check_id": "C", "status": "FAIL", "severity": "CRITICAL", "level": "L1", "scored": False},
+        {"check_id": "D", "status": "PASS", "severity": "CRITICAL", "level": "L1", "scored": True},
+    ], "summary": {}}
+
+    def test_search_by_severity_and_scored(self):
+        from gws_auditor.ai.tools import _search_findings
+
+        got = _search_findings(self.DATA, status=["FAIL"], severity=["critical"], scored=True)
+        assert [r["check_id"] for r in got] == ["A"]
+
+    def test_summary_counts_scored_failures_per_severity(self):
+        from gws_auditor.ai.tools import _get_audit_summary
+
+        s = _get_audit_summary(self.DATA)
+        assert s["failed_by_severity"] == {"CRITICAL": 1, "LOW": 1} and s["critical_failed"] == 1
+
+    def test_remediation_plan_orders_by_severity_before_level(self):
+        from gws_auditor.ai.tools import _get_remediation_plan
+
+        assert [r["check_id"] for r in _get_remediation_plan(self.DATA)][:3] == ["C", "A", "B"]
+        assert [r["check_id"] for r in _get_remediation_plan(self.DATA, severity="LOW")] == ["B"]

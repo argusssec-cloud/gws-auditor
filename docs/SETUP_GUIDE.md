@@ -27,6 +27,7 @@ The auditor requires a "bridge" to communicate with your Google Workspace. We co
         * **Google Workspace Alert Center API**
         * **Enterprise License Manager API**
         * *Optional, for the Context-Aware Access level inventory:* **Access Context Manager API** and **Cloud Resource Manager API**
+        * *Only for ArgusSec Console backups (Contacts):* **People API**
 
 > **Note:** If you enable these for the first time, wait 2–3 minutes for the changes to propagate across Google's systems before proceeding.
 
@@ -89,7 +90,7 @@ A service account allows the auditor to access all Google Workspace data without
 6.  In the **OAuth scopes** field, paste the following comma-separated list of all required scopes:
 
 ```
-https://www.googleapis.com/auth/admin.directory.user.readonly,https://www.googleapis.com/auth/admin.directory.domain.readonly,https://www.googleapis.com/auth/admin.directory.group.readonly,https://www.googleapis.com/auth/admin.directory.rolemanagement.readonly,https://www.googleapis.com/auth/admin.directory.orgunit.readonly,https://www.googleapis.com/auth/admin.directory.device.mobile.readonly,https://www.googleapis.com/auth/admin.directory.device.chromeos.readonly,https://www.googleapis.com/auth/admin.reports.audit.readonly,https://www.googleapis.com/auth/admin.reports.usage.readonly,https://www.googleapis.com/auth/apps.groups.settings,https://www.googleapis.com/auth/gmail.settings.basic,https://www.googleapis.com/auth/calendar,https://www.googleapis.com/auth/drive.readonly,https://www.googleapis.com/auth/cloud-identity.policies.readonly,https://www.googleapis.com/auth/cloud-identity.inboundsso.readonly,https://www.googleapis.com/auth/cloud-identity.devices.readonly,https://www.googleapis.com/auth/chrome.management.policy.readonly,https://www.googleapis.com/auth/apps.licensing,https://www.googleapis.com/auth/chat.admin.spaces.readonly,https://www.googleapis.com/auth/chat.admin.memberships.readonly,https://www.googleapis.com/auth/admin.directory.user.security,https://www.googleapis.com/auth/apps.alerts,https://www.googleapis.com/auth/admin.directory.customer.readonly
+https://www.googleapis.com/auth/admin.directory.user.readonly,https://www.googleapis.com/auth/admin.directory.domain.readonly,https://www.googleapis.com/auth/admin.directory.group.readonly,https://www.googleapis.com/auth/admin.directory.rolemanagement.readonly,https://www.googleapis.com/auth/admin.directory.orgunit.readonly,https://www.googleapis.com/auth/admin.directory.device.mobile.readonly,https://www.googleapis.com/auth/admin.directory.device.chromeos.readonly,https://www.googleapis.com/auth/admin.reports.audit.readonly,https://www.googleapis.com/auth/admin.reports.usage.readonly,https://www.googleapis.com/auth/apps.groups.settings,https://www.googleapis.com/auth/gmail.settings.basic,https://www.googleapis.com/auth/calendar,https://www.googleapis.com/auth/drive.readonly,https://www.googleapis.com/auth/cloud-identity.policies.readonly,https://www.googleapis.com/auth/cloud-identity.inboundsso.readonly,https://www.googleapis.com/auth/cloud-identity.devices.readonly,https://www.googleapis.com/auth/chrome.management.policy.readonly,https://www.googleapis.com/auth/apps.licensing,https://www.googleapis.com/auth/chat.admin.spaces.readonly,https://www.googleapis.com/auth/chat.admin.memberships.readonly,https://www.googleapis.com/auth/admin.directory.user.security,https://www.googleapis.com/auth/apps.alerts
 ```
 
 7.  Click **AUTHORIZE**.
@@ -106,6 +107,28 @@ gcloud organizations add-iam-policy-binding ORG_ID \
 ```
 
 If `cloud_organization_id` is left blank in `config.yaml`, the organisation is discovered by primary domain, which additionally needs `roles/resourcemanager.organizationViewer`. Without the grant the auditor records why the inventory was not collected and the checks fall back to the audit logs. Set `options.collect_access_context: false` to skip the read entirely.
+
+---
+
+### Step 2.6 (Optional): ArgusSec Console Backup & Restore
+
+Backups in the ArgusSec Console read mail, files and settings, so they need more than the audit's read scopes. Delegation matches scopes exactly (`calendar` does not cover `calendar.readonly`), and the Admin console **replaces** a client's scope list when you authorize it again, so always paste the **whole** list below, not only the new scopes.
+
+* **Backup:** the audit list plus these 4 scopes:
+  ```
+  https://www.googleapis.com/auth/gmail.readonly,https://www.googleapis.com/auth/calendar.readonly,https://www.googleapis.com/auth/contacts.readonly,https://www.googleapis.com/auth/admin.directory.userschema.readonly
+  ```
+* **Restore** (writes data back into Workspace): additionally these 7 scopes. They give the service account write access to mail, Drive, Calendar, Contacts and the directory; add them only if you will restore, and consider removing them afterwards.
+  ```
+  https://mail.google.com/,https://www.googleapis.com/auth/drive,https://www.googleapis.com/auth/contacts,https://www.googleapis.com/auth/admin.directory.user,https://www.googleapis.com/auth/admin.directory.group,https://www.googleapis.com/auth/admin.directory.orgunit,https://www.googleapis.com/auth/admin.directory.userschema
+  ```
+* Full list for audit + backup + restore (33 scopes, paste as one line):
+  ```
+  https://www.googleapis.com/auth/admin.directory.user.readonly,https://www.googleapis.com/auth/admin.directory.domain.readonly,https://www.googleapis.com/auth/admin.directory.group.readonly,https://www.googleapis.com/auth/admin.directory.rolemanagement.readonly,https://www.googleapis.com/auth/admin.directory.orgunit.readonly,https://www.googleapis.com/auth/admin.directory.device.mobile.readonly,https://www.googleapis.com/auth/admin.directory.device.chromeos.readonly,https://www.googleapis.com/auth/admin.reports.audit.readonly,https://www.googleapis.com/auth/admin.reports.usage.readonly,https://www.googleapis.com/auth/apps.groups.settings,https://www.googleapis.com/auth/gmail.settings.basic,https://www.googleapis.com/auth/calendar,https://www.googleapis.com/auth/drive.readonly,https://www.googleapis.com/auth/cloud-identity.policies.readonly,https://www.googleapis.com/auth/cloud-identity.inboundsso.readonly,https://www.googleapis.com/auth/cloud-identity.devices.readonly,https://www.googleapis.com/auth/chrome.management.policy.readonly,https://www.googleapis.com/auth/apps.licensing,https://www.googleapis.com/auth/chat.admin.spaces.readonly,https://www.googleapis.com/auth/chat.admin.memberships.readonly,https://www.googleapis.com/auth/admin.directory.user.security,https://www.googleapis.com/auth/apps.alerts,https://www.googleapis.com/auth/gmail.readonly,https://www.googleapis.com/auth/calendar.readonly,https://www.googleapis.com/auth/contacts.readonly,https://www.googleapis.com/auth/admin.directory.userschema.readonly,https://mail.google.com/,https://www.googleapis.com/auth/drive,https://www.googleapis.com/auth/contacts,https://www.googleapis.com/auth/admin.directory.user,https://www.googleapis.com/auth/admin.directory.group,https://www.googleapis.com/auth/admin.directory.orgunit,https://www.googleapis.com/auth/admin.directory.userschema
+  ```
+* Enable the **People API** in the service account's project (Contacts backup).
+* In the Admin console, **Apps > Google Workspace > Drive and Docs > Features and Applications**, turn on **Allow users to access Google Drive with the Drive SDK API**. Drive backups are refused while it is off ("The domain administrators have disabled Drive apps"). The audit check ADD-57 flags this setting, so expect it to report once it is on.
+* The setup wizard does all of this for you: `gws-auditor setup --with-backup` (or `--with-restore`), and the console's **Verify Setup** lists any backup scope that is still missing.
 
 ---
 
