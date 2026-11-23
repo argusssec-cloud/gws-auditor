@@ -2156,3 +2156,19 @@ class TestCaaDenials:
     def test_monitor_mode_events_are_ignored(self, full_audit_data):
         full_audit_data["caa_events"] = [_caa_event("MONITOR_MODE_ACCESS_DENY_EVENT", "GMAIL", satisfied=(), unsatisfied=("Geo restriction",))]
         assert self._run(full_audit_data).status == Status.NOT_APPLICABLE
+
+
+def test_add34_reads_directory_api_epoch_strings(full_audit_data):
+    """The Directory API returns creationTime/lastTimeUsed as ms strings; "0" means never used."""
+    import json
+    from gws_auditor.checks.additional import check_app_passwords
+    full_audit_data["app_passwords"] = [
+        {"userEmail": "a@example.com", "codeId": 0, "name": "Thunderbird", "creationTime": "1774216082434", "lastTimeUsed": "0"},
+        {"userEmail": "b@example.com", "codeId": 1, "name": "Printer", "creationTime": "1774216082434", "lastTimeUsed": "1778000000000"},
+    ]
+    r = check_app_passwords(full_audit_data)
+    av = r.actual_value if isinstance(r.actual_value, dict) else json.loads(r.actual_value)
+    assert av["never_used_asps"] == 1
+    rows = {a["name"]: a for u in av["asps_by_user"] for a in u["asps"]}
+    assert rows["Thunderbird"]["last_used"] == "Never"
+    assert rows["Thunderbird"]["created"].startswith("2026-03-2") and rows["Printer"]["last_used"].startswith("2026-05")

@@ -3399,14 +3399,15 @@ def check_app_passwords(data: dict) -> CheckResult:
     for asp in app_passwords:
         email = asp.get("userEmail", "unknown")
         by_user.setdefault(email, [])
-        last_used = asp.get("lastTimeUsed", 0)
-        if not last_used or last_used == 0:
+        # The Directory API returns both times as epoch-millisecond strings; "0" = never used.
+        last_used = _epoch_ms_iso(asp.get("lastTimeUsed"))
+        if not last_used:
             never_used += 1
         by_user[email].append({
             "code_id": str(asp.get("codeId", "")),
             "name": asp.get("name", ""),
-            "created": str(asp.get("creationTime", "")),
-            "last_used": str(last_used) if last_used else "Never",
+            "created": _epoch_ms_iso(asp.get("creationTime")) or str(asp.get("creationTime", "")),
+            "last_used": last_used or "Never",
         })
 
     asps_by_user = [
@@ -3770,3 +3771,14 @@ def check_admin_roles_assigned_to_groups(data: dict) -> CheckResult:
         actual_value={"group_role_assignments": sorted(reviewed)},
         expected_value="No open group holds an admin role", remediation=_REMED,
     )
+
+def _epoch_ms_iso(value) -> str:
+    """'1774216082434' -> '2026-03-22T21:48:02Z'; '', '0', 0 or junk -> ''."""
+    try:
+        ms = int(str(value).strip())
+    except (TypeError, ValueError):
+        return ""
+    if ms <= 0:
+        return ""
+    from datetime import datetime, timezone
+    return datetime.fromtimestamp(ms / 1000, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
