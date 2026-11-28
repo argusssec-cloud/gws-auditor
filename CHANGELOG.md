@@ -5,6 +5,25 @@ All notable changes to GWS Security Auditor will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.1] - 2026-11-28
+
+A fix release: no check changes ids, levels or scoring. Results move only where 1.6.0 misread an API response (ADD-35, ADD-34).
+
+### Fixed
+
+- **ADD-35 failed every shared drive.** `drives.list` returns only `kind`, `id` and `name` without a field mask, so every drive's `restrictions` read as unset and the check listed all of them as insecure. The client now requests `nextPageToken,drives(kind,id,name,createdTime,hidden,orgUnitId,restrictions)` (`SHARED_DRIVE_FIELDS`, confirmed against a live tenant 2026-11-23). ADD-35 is unscored, so posture scores do not move; the drive list in its details does.
+- **ADD-34 app-password dates.** The Directory API returns `creationTime` and `lastTimeUsed` as epoch-millisecond strings (`"0"` = never used); the details printed the raw numbers and treated `"0"` as a use. They are now RFC 3339 times, and a never-used password reads "Never".
+- **AI Analyst: severity is not level.** The system prompt and tools treated L1/L2 as severity, so "critical findings" could be counted by level. `search_findings` and `get_remediation_plan` gain `severity` (and `search_findings` `scored`) filters, the summary returns `failed_by_severity` and a `critical_failed` that matches the dashboard, and remediation plans sort FAIL then WARN, by severity, then level.
+- **AI Analyst on Amazon Bedrock** failed after parallel tool calls: Converse needs every `toolResult` of a turn in one user message and rejects two user messages in a row. Consecutive same-role messages are now merged.
+- **Setup wizard.**
+  - It waits for project creation and API enablement to finish (both are long-running operations) instead of enabling APIs on a project that does not exist yet.
+  - It enables `iam.googleapis.com`, which it needs to create the service account and its key.
+  - The pre-filled domain-wide delegation link always carries the full scope list. The Admin console replaces a client's scopes from that link (`overwriteClientId=true`), so the old "fix" link with only the failing scopes removed every scope that worked.
+
+### Added
+
+- `gws-auditor setup --with-backup` / `--with-restore` authorize the extra scopes and the People API that ArgusSec Console backups (read) and restores (write) need (`BACKUP_READ_SCOPES`, `BACKUP_RESTORE_SCOPES`, `dwd_scopes()` in `constants.py`). The wizard counts scopes that can change data and warns about restore's write access. `docs/SETUP_GUIDE.md` Step 2.6 lists the scopes for manual setup.
+
 ## [1.6.0] - 2026-11-16
 
 Results will change on upgrade for most tenants without any change in the tenant: this release reworks how unknown values, Google defaults and licence gates are judged, and verifies every check against a live tenant, and the CIS checks move to the **CIS Google Workspace Foundations Benchmark v1.4.1** while the CISA checks move to the **SCuBA Secure Configuration Baselines v1** (ScubaGoggles 1.1.0); both bring renumbered ids (see **Renamed checks** under Changed). See **Results that move on the reference tenant** below. 227 → 288 checks, 2142 tests.
@@ -318,6 +337,7 @@ Checks that read field names or enum values the Cloud Identity Policy API does n
 - **Docker support** with Dockerfile and docker-compose.yml
 - **GitHub Actions workflow** for automated release builds
 
+[1.6.1]: https://github.com/argusssec-cloud/gws-auditor/releases/tag/v1.6.1
 [1.6.0]: https://github.com/argusssec-cloud/gws-auditor/releases/tag/v1.6.0
 [1.5.0]: https://github.com/argusssec-cloud/gws-auditor/releases/tag/v1.5.0
 [1.4.0]: https://github.com/argusssec-cloud/gws-auditor/releases/tag/v1.4.0
