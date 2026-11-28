@@ -17,6 +17,8 @@ from .base import BaseAPIClient
 
 logger = logging.getLogger(__name__)
 
+SHARED_DRIVE_FIELDS = "nextPageToken,drives(kind,id,name,createdTime,hidden,orgUnitId,restrictions)"
+
 
 class DriveClient(BaseAPIClient):
     """Client for the Google Drive API (``v3``)."""
@@ -61,6 +63,9 @@ class DriveClient(BaseAPIClient):
                 items_key="drives",
                 pageSize=100,
                 useDomainAdminAccess=True,
+                # Without a field mask drives.list returns only kind, id and name, and ADD-35
+                # would read every drive's restrictions as unset.
+                fields=SHARED_DRIVE_FIELDS,
             )
             logger.info("Retrieved %d shared drives", len(drives))
             return drives
