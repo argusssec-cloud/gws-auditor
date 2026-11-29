@@ -387,3 +387,28 @@ class TestSetupNonInteractiveGuards:
         with pytest.raises(BrokenPipeError):
             orch.console.on_broken_pipe()
         orch.console.quiet = False
+
+
+class TestAgentConsoleUrl:
+    """The default pointed at console.argussec.io, which the gateway does not serve (2026-11-29)."""
+
+    def _run(self, monkeypatch, argv=(), env=None):
+        import gws_auditor.__main__ as m
+        import gws_auditor.agent as agent
+        seen = {}
+        if env:
+            monkeypatch.setenv("ARGUSSEC_CONSOLE_URL", env)
+        else:
+            monkeypatch.delenv("ARGUSSEC_CONSOLE_URL", raising=False)
+        monkeypatch.setattr(m, "_validate_auth_config", lambda config, args: None)
+        monkeypatch.setattr(agent, "run_agent", lambda config, url, key: seen.update(url=url) or 0)
+        assert m.main(["agent", "--api-key", "ask_test", *argv]) == 0
+        return seen["url"]
+
+    def test_default_is_the_app_host(self, monkeypatch):
+        assert self._run(monkeypatch) == "https://app.argussec.io"
+        assert DEFAULT_CONFIG["agent"]["console_url"] == "https://app.argussec.io"
+
+    def test_flag_and_env_override_the_default(self, monkeypatch):
+        assert self._run(monkeypatch, ["--url", "https://self.hosted"]) == "https://self.hosted"
+        assert self._run(monkeypatch, env="https://from.env") == "https://from.env"

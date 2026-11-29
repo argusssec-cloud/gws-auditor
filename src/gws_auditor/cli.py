@@ -7,6 +7,8 @@
 import argparse
 import sys
 
+from .constants import DEFAULT_CONSOLE_URL
+
 
 def _add_audit_arguments(parser: argparse.ArgumentParser) -> None:
     """Add the common audit-related arguments to a parser."""
@@ -294,7 +296,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--console-url", "--url",
         default="",
         help="ArgusSec Console API URL "
-             "(default: https://console.argussec.io; or env ARGUSSEC_CONSOLE_URL; or agent.console_url in config.yaml)",
+             f"(default: {DEFAULT_CONSOLE_URL}; or env ARGUSSEC_CONSOLE_URL; or agent.console_url in config.yaml)",
     )
     agent_parser.add_argument(
         "--api-key",

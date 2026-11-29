@@ -9,6 +9,7 @@ import sys
 
 from .cli import apply_cli_overrides, parse_args
 from .config import load_config
+from .constants import DEFAULT_CONSOLE_URL
 from .orchestrator import Orchestrator
 
 
@@ -185,7 +186,7 @@ def _main(argv: list[str] | None = None) -> int:
             args.console_url
             or os.environ.get("ARGUSSEC_CONSOLE_URL", "")
             or agent_config.get("console_url", "")
-            or "https://console.argussec.io"
+            or DEFAULT_CONSOLE_URL
         )
         api_key = (
             args.api_key

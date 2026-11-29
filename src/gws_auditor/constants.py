@@ -146,6 +146,9 @@ POLICY_API_RATE_LIMIT_QPS = 0.4
 DEFAULT_CACHE_DIR = "./cache"
 DEFAULT_REPORTS_DIR = "./reports"
 
+# Argus Cloud console that `gws-auditor agent` pushes to when no URL is given
+DEFAULT_CONSOLE_URL = "https://app.argussec.io"
+
 # Default lookback windows for activity log collection (days).
 # NOTE: Checks that infer current state from admin activity logs
 # (e.g. third-party app access reviews) will miss actions taken

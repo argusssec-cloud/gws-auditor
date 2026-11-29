@@ -11,6 +11,7 @@ import yaml
 
 from .constants import (
     DEFAULT_CACHE_DIR,
+    DEFAULT_CONSOLE_URL,
     DEFAULT_MAX_LOG_EVENTS,
     DEFAULT_MAX_RETRIES,
     DEFAULT_RATE_LIMIT_QPS,
@@ -94,7 +95,7 @@ DEFAULT_CONFIG = {
         "disable_ssl_verification": False,
     },
     "agent": {
-        "console_url": "https://console.argussec.io",
+        "console_url": DEFAULT_CONSOLE_URL,
         "api_key": "",
     },
 }

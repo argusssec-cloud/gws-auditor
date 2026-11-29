@@ -5,6 +5,12 @@ All notable changes to GWS Security Auditor will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **`gws-auditor agent` pushed to the wrong host by default.** Without `--url`, `ARGUSSEC_CONSOLE_URL` or `agent.console_url`, the agent sent reports to `https://console.argussec.io`, which does not serve the console (the TLS handshake fails). The default is now `https://app.argussec.io` (`DEFAULT_CONSOLE_URL` in `constants.py`).
+
 ## [1.6.1] - 2026-11-28
 
 A fix release: no check changes ids, levels or scoring. Results move only where 1.6.0 misread an API response (ADD-35, ADD-34).
